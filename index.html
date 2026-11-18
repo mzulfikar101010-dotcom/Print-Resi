@@ -100,6 +100,12 @@ table.rt th{color:var(--mute);font-weight:700}
 .cprod.mix{flex-wrap:wrap;align-items:flex-start}
 .mixp{display:flex;gap:10px;align-items:center;flex:1 1 220px;min-width:0}
 .mixp .t b{margin-bottom:4px}
+.vg{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin-top:16px}
+.vcard{border:1px solid var(--line);border-radius:12px;padding:10px;background:var(--bg);display:flex;flex-direction:column;gap:6px;align-items:stretch}
+.vcard b{font:800 16px 'Bricolage Grotesque',Figtree,sans-serif}
+.vcard span{color:var(--mute);font-size:12.5px}
+.vcard.ok span{color:var(--acc);font-weight:700}
+.thumb.vthumb{width:100%;height:auto;aspect-ratio:1/1}
 [hidden]{display:none!important}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -111,9 +117,10 @@ table.rt th{color:var(--mute);font-weight:700}
 <div class="top">
  <div><h1>Rapikan Resi</h1>
  <p class="sub">Upload PDF resi TikTok, urutkan per produk, bagi jadi beberapa file, beri nama packer dan gambar, lalu convert dan tampilkan. Semua diproses di perangkatmu, tidak ada yang diunggah ke server.</p></div>
- <div class="acts" style="margin:0;flex:none"><button class="x" id="inst" type="button" hidden>Instal di PC</button><button class="x" id="reset" type="button">Mulai ulang</button><button class="x" id="logout" type="button">Keluar</button></div>
+ <div class="acts" style="margin:0;flex:none"><button class="x" id="vbtn" type="button">Gambar Etalase Paket</button><button class="x" id="inst" type="button" hidden>Instal di PC</button><button class="x" id="reset" type="button">Mulai ulang</button><button class="x" id="logout" type="button">Keluar</button></div>
 </div>
 
+<div id="vmain">
 <section>
 <h2>1. Upload PDF resi</h2>
 <div class="drop" id="dz" tabindex="0" role="button"><b>Tarik file PDF ke sini</b> atau klik untuk memilih<br><small>Upload file resi dan Picking List dari TikTok sekaligus (atau satu per satu). Gambar produk terisi otomatis dari Picking List.</small></div>
@@ -173,6 +180,20 @@ table.rt th{color:var(--mute);font-weight:700}
 <p class="msg" id="sms"></p>
 <div style="overflow-x:auto"><table class="rt" id="stb" hidden><thead><tr><th>Order ID</th><th>Resi</th><th>Nama barang</th><th>Qty</th><th>Packer</th><th>Waktu</th></tr></thead><tbody></tbody></table></div>
 </section>
+</div>
+
+<div id="vview" hidden>
+<section>
+<h2>Gambar Etalase Paket</h2>
+<p class="msg" style="margin-top:0">Untuk etalase yang punya banyak varian SKU (Paket 1, Paket 2, ...), picking list hanya memberi satu gambar. Upload gambar tiap paket di sini sekali saja. Gambar tersimpan permanen di browser ini, dan otomatis terpasang setiap kali resi etalase ini diproses. Pesanan campuran (beda SKU atau beda etalase dalam satu resi) tetap memakai cara biasa: gambar diisi manual.</p>
+<label for="vn" style="margin-top:14px">Nama etalase (sama seperti di resi)</label>
+<input type="text" id="vn" autocomplete="off" style="max-width:none">
+<div class="vg" id="vg"></div>
+<input type="file" id="vfi" accept="image/*" hidden>
+<div class="acts" style="margin-top:16px"><button id="vadd" type="button">+ Tambah paket</button><button id="vrm" type="button">Hapus paket terakhir</button><button class="p" id="vback" type="button">Selesai, kembali ke resi</button></div>
+<p class="msg" id="vm" aria-live="polite"></p>
+</section>
+</div>
 </main>
 
 <div class="lg" id="lg" hidden role="dialog" aria-modal="true" aria-labelledby="lgt">
@@ -229,7 +250,10 @@ function info(items){
  const it=lineItems(items);
  const all=it.map(i=>i.s).join(' ');
  const type=/TT\s*Order\s*ID|Print\s*Time/i.test(all)?'cargo':'express';
+ /* halaman lanjutan: daftar produk yang kepanjangan dan tumpah ke halaman PDF berikutnya (tanpa label pengiriman) */
+ const cont=!/Pengirim|Penerima/i.test(all);
  const oid=(all.match(/\d{16,}/)||[''])[0],resi=findResi(all);
+ const ssk=it.find(i=>/^Seller\s*SKU$/i.test(i.s.trim()));
  const hd=it.find(i=>/^Product\s*Name$/i.test(i.s.trim())),sku=it.find(i=>/^SKU$/i.test(i.s.trim())),qh=it.find(i=>/^Qty$/i.test(i.s.trim())),qt=it.find(i=>/Qty\s*Total/i.test(i.s));
  if(!hd){console.warn('Product Name tidak ketemu. Teks terbaca:',it.map(i=>i.s));return{name:null,qty:1,type,oid,resi,mark:[],lines:[]};}
  const rows=it.filter(i=>i.y<hd.y-2&&(!qt||i.y>qt.y+2));
@@ -238,16 +262,21 @@ function info(items){
  const mark=qi.filter(i=>+i.s>1).map(i=>({vx:i.x,vy:i.y,vw:i.w,vh:i.h,hx:qh.x,hy:qh.y,hw:qh.w}));
  /* satu baris produk per SKU (kalau 1 resi berisi lebih dari 1 barang) */
  const lim=sku?sku.x-3:1e9,groups=[];
+ /* kolom SKU = dari header "SKU" sampai sebelum "Seller SKU" (atau Qty) */
+ const skEnd=ssk?ssk.x-3:(qh?qh.x-25:1e9),inSku=i=>!!sku&&i.x>=lim&&i.x<skEnd;
  rows.slice().sort((a,b)=>b.y-a.y||a.x-b.x).forEach(r=>{const g=groups[groups.length-1];if(g&&Math.abs(g.y-r.y)<2.5)g.t.push(r);else groups.push({y:r.y,t:[r]});});
  const lines=[];let cur=null;
  for(const g of groups){
   const name=norm(g.t.filter(i=>i.x<lim).sort((a,b)=>a.x-b.x).map(i=>i.s).join(' '));
+  const sk=norm(g.t.filter(inSku).sort((a,b)=>a.x-b.x).map(i=>i.s).join(' '));
+  const put=c=>{if(sk)c.sku=norm((c.sku||'')+' '+sk);};
   const q=g.t.find(i=>qh&&i.x>qh.x-25&&/^\d+$/.test(i.s.trim()));
-  if(q){const n=+q.s;if(cur&&cur.qty==null){cur.name=norm(cur.name+' '+name);cur.qty=n;}else{cur={name,qty:n};lines.push(cur);}}
-  else if(name){if(cur)cur.name=norm(cur.name+' '+name);else{cur={name,qty:null};lines.push(cur);}}
+  if(q){const n=+q.s;if(cur&&cur.qty==null){cur.name=norm(cur.name+' '+name);cur.qty=n;put(cur);}else{cur={name,qty:n};put(cur);lines.push(cur);}}
+  else if(name){if(cur){cur.name=norm(cur.name+' '+name);put(cur);}else{cur={name,qty:null};put(cur);lines.push(cur);}}
+  else if(sk&&cur)put(cur);
  }
- const total=qs.reduce((a,b)=>a+b,0)||1,ls=lines.filter(l=>l.name||l.qty).map(l=>({name:l.name,qty:l.qty||1}));
- return{name:norm(nm)||null,qty:total,type,oid,resi,mark,lines:ls.length?ls:[{name:norm(nm),qty:total}]};
+ const total=qs.reduce((a,b)=>a+b,0)||1,ls=lines.filter(l=>l.name||l.qty).map(l=>({name:l.name,qty:l.qty||1,sku:l.sku||''}));
+ return{name:norm(nm)||null,qty:total,type,oid,resi,mark,cont,lines:ls.length?ls:[{name:norm(nm),qty:total}]};
 }
 /* ================= Picking list: gambar produk otomatis ================= */
 const simp=t=>String(t||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
@@ -312,46 +341,116 @@ async function parseFile(f){
    return{kind:'pick',id,name:f.name,items:await extractPicking(doc,id)};
   }
   const pages=[];
-  for(let i=1;i<=doc.numPages;i++){const p=await doc.getPage(i);pages.push(info((await p.getTextContent()).items));}
+  for(let i=1;i<=doc.numPages;i++){
+   const p=await doc.getPage(i),r=info((await p.getTextContent()).items);
+   r.pn=i-1;   /* nomor halaman di PDF asli */
+   const prev=pages[pages.length-1];
+   /* halaman lanjutan dengan Order ID sama = sambungan pesanan sebelumnya (mis. 1 pesanan 3 SKU): satukan jadi 1 resi */
+   if(prev&&r.cont&&r.oid&&r.oid===prev.oid&&r.lines&&r.lines.length){
+    prev.lines=prev.lines.concat(r.lines);prev.qty+=r.qty;
+    (prev.extra=prev.extra||[]).push({pn:r.pn,mark:r.mark});
+    continue;
+   }
+   pages.push(r);
+  }
   return{kind:'resi',id:++S.uid,name:f.name,bytes,pages};
  }finally{doc.destroy();}
 }
 function rebuildPicks(){S.pickMap=new Map();S.pickFiles.forEach(pf=>pf.items.forEach(it=>S.pickMap.set(it.simp,it.img)));}
+/* ================= Etalase dengan banyak varian SKU (Paket 1, Paket 2, ...) =================
+   Picking list hanya memberi 1 gambar per etalase, jadi gambar tiap paket disimpan permanen di browser
+   (IndexedDB) lewat halaman "Gambar Etalase Paket". Kalau etalase ini muncul di resi, gambar dipasang otomatis sesuai SKU. */
+const V={cfg:{name:'JAJAN TOPLES LEBARAN SPESIAL CAMPUR Chocolate Food Snack Toples Makanan',n:8},imgs:{},ok:false,tgt:0};
+const vSlot=i=>'paket'+i;
+const VDB={
+ db:null,
+ open(){return new Promise(res=>{try{const r=indexedDB.open('rr_paket',1);r.onupgradeneeded=()=>r.result.createObjectStore('img');r.onsuccess=()=>{this.db=r.result;res(true);};r.onerror=()=>res(false);r.onblocked=()=>res(false);}catch(e){res(false);}});},
+ all(){return new Promise(res=>{try{const out=[],q=this.db.transaction('img').objectStore('img').openCursor();q.onsuccess=()=>{const c=q.result;if(c){out.push([c.key,c.value]);c.continue();}else res(out);};q.onerror=()=>res(out);}catch(e){res([]);}});},
+ put(k,v){return new Promise(res=>{try{const t=this.db.transaction('img','readwrite');t.objectStore('img').put(v,k);t.oncomplete=()=>res(true);t.onerror=t.onabort=()=>res(false);}catch(e){res(false);}});},
+ del(k){return new Promise(res=>{try{const t=this.db.transaction('img','readwrite');t.objectStore('img').delete(k);t.oncomplete=()=>res(true);t.onerror=t.onabort=()=>res(false);}catch(e){res(false);}});}
+};
+function saveVcfg(){try{localStorage.setItem('rr_var_cfg',JSON.stringify(V.cfg));}catch(e){}}
+function vSet(k,v){
+ const old=V.imgs[k];
+ V.imgs[k]={bytes:v.bytes,url:URL.createObjectURL(new Blob([v.bytes],{type:'image/jpeg'})),png:false,w:v.w,h:v.h,auto:true,srcId:'var'};
+ return old;
+}
+function vMatch(name){
+ const a=simp(name),b=simp(V.cfg.name);
+ return!!a&&!!b&&(a===b||(Math.min(a.length,b.length)>=20&&(a.startsWith(b)||b.startsWith(a))));
+}
+/* Satu baris produk di resi -> {key,name,vsku?}. Hanya etalase varian yang SKU-nya ikut menentukan kelompok. */
+function lineProd(l,fallback){
+ const n=norm((l&&l.name)||fallback||'');
+ if(!n)return null;
+ const sk=norm((l&&l.sku)||''),sks=simp(sk);
+ if(sk&&sks!=='default'&&vMatch(n)){
+  const m=/^paket0*(\d+)$/.exec(sks),vs=m?vSlot(+m[1]):sks;
+  return{key:n.toLowerCase()+'|'+vs,name:(m?'Paket '+(+m[1]):sk)+' - '+n,vsku:vs};
+ }
+ return{key:n.toLowerCase(),name:n};
+}
+async function loadV(){
+ try{const j=JSON.parse(localStorage.getItem('rr_var_cfg')||'null');if(j){if(j.name)V.cfg.name=String(j.name);if(j.n>=1)V.cfg.n=Math.min(40,Math.floor(j.n));}}catch(e){}
+ V.ok=await VDB.open();
+ if(V.ok){
+  (await VDB.all()).forEach(([k,v])=>{if(v&&v.bytes)vSet(k,v);});
+  Object.keys(V.imgs).forEach(k=>{const m=/^paket(\d+)$/.exec(k);if(m&&+m[1]>V.cfg.n)V.cfg.n=Math.min(40,+m[1]);});
+ }
+ try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});}catch(e){}
+ S.noAuto.clear();applyPicks(plan().items);renderCfg();renderV();
+}
+
 /* pasang gambar picking list ke produk yang cocok namanya (gambar yang kamu pilih sendiri tidak ditimpa) */
 function applyPicks(items){
  const changed=new Set();
- items.forEach(it=>{
-  if(it.mix||S.noAuto.has(it.key))return;
-  const cur=S.imgs[it.key];
+ /* satu produk: key = kunci gambarnya (produk tunggal: nama produk; resi campuran: kombinasi#produk) */
+ const fill=(key,pr)=>{
+  if(S.noAuto.has(key))return;
+  const cur=S.imgs[key];
   if(cur&&!cur.auto)return;
-  const pk=S.pickMap.get(simp(it.key));
-  if(pk&&cur!==pk){S.imgs[it.key]=pk;changed.add(it.key);}
+  if(pr.vsku){   /* etalase varian: gambar dari halaman Gambar Etalase Paket, bukan dari picking list */
+   const vi=V.imgs[pr.vsku];
+   if(vi){if(cur!==vi){S.imgs[key]=vi;changed.add(key);}}
+   else if(cur&&cur.srcId==='var'){delete S.imgs[key];changed.add(key);}
+   return;
+  }
+  const pk=S.pickMap.get(simp(pr.key));
+  if(pk&&cur!==pk){S.imgs[key]=pk;changed.add(key);}
+ };
+ items.forEach(it=>{
+  if(it.mix)it.prods.forEach(pr=>fill(it.ck+'#'+pr.key,pr));   /* resi campuran: tiap produk terisi otomatis sesuai namanya */
+  else if(it.prods&&it.prods[0])fill(it.key,it.prods[0]);
  });
- if(changed.size)S.parts.forEach(p=>{if(p.gs.some(g=>!g.mix&&changed.has(g.key)))invalidate(p);});
+ if(changed.size)S.parts.forEach(p=>{if(p.gs.some(g=>g.mix?g.prods.some(pr=>changed.has(g.ck+'#'+pr.key)):changed.has(g.key)))invalidate(p);});
 }
 
 /* ================= Rencana: urut, filter, bagi ================= */
 /* Produk-produk dalam 1 resi (unik, sesuai baris di label) */
 function prodsOf(p){
  const seen=new Set(),out=[];
- (p.lines||[]).forEach(l=>{const n=norm(l.name||'');if(!n)return;const k=n.toLowerCase();if(!seen.has(k)){seen.add(k);out.push({key:k,name:n});}});
+ (p.lines||[]).forEach(l=>{const pr=lineProd(l);if(pr&&!seen.has(pr.key)){seen.add(pr.key);out.push(pr);}});
  return out;
 }
 function plan(){
  const seen=new Set(),all=[];let dup=0;
  S.files.forEach((f,fi)=>f.pages.forEach((p,pi)=>{
-  const pr=prodsOf(p);let name,key,mix=false,prods;
+  const pr=prodsOf(p);let name,key,ck,mix=false,prods;
   if(pr.length>=2){
+   /* resi campuran: tiap pesanan jadi kelompok sendiri (halaman info memuat Order ID-nya),
+      tapi gambar & hapus-produk tetap per kombinasi produk (ck) supaya tidak perlu diisi ulang tiap pesanan */
    mix=true;prods=pr.slice().sort((a,b)=>coll.compare(a.key,b.key));
-   key='mix:'+prods.map(x=>x.key).join('|');name=prods.map(x=>x.name).join(' + ');
+   ck='mix:'+prods.map(x=>x.key).join('|');key=ck+'|'+(p.oid||'p'+fi+'.'+pi);name=prods.map(x=>x.name).join(' + ');
+  }else if(pr.length===1){
+   name=pr[0].name;key=ck=pr[0].key;prods=[pr[0]];
   }else{
-   name=(pr[0]&&pr[0].name)||p.name||'';key=(name||UNREAD).toLowerCase();prods=[{key,name:name||UNREAD}];
+   name=p.name||'';key=ck=(name||UNREAD).toLowerCase();prods=[{key,name:name||UNREAD}];
   }
-  if(S.drop.has(key))return;
+  if(S.drop.has(ck))return;
   const dk=p.oid?p.oid+'|'+(p.resi||''):'';   /* dobel = Order ID dan nomor resi sama (paket kedua dari 1 pesanan tidak dianggap dobel) */
   if(dk&&seen.has(dk)){dup++;if(S.dedup)return;}
   if(dk)seen.add(dk);
-  all.push({fi,pi,name,key,gname:name||UNREAD,mix,prods,q:p.qty>1?1:0,seq:all.length,type:p.type,qty:p.qty,mark:p.mark,oid:p.oid,resi:p.resi||'',lines:p.lines||[]});
+  all.push({fi,pi:p.pn!=null?p.pn:pi,extra:p.extra||[],name,key,ck,gname:name||UNREAD,mix,prods,q:p.qty>1?1:0,seq:all.length,type:p.type,qty:p.qty,mark:p.mark,oid:p.oid,resi:p.resi||'',lines:p.lines||[]});
  }));
  /* urutan: produk tunggal A-Z, lalu yang tak terbaca, resi campuran paling akhir; Qty lebih dari 1 di belakang tiap produk */
  all.sort((a,b)=>(a.mix?1:0)-(b.mix?1:0)||(a.name?0:1)-(b.name?0:1)||coll.compare(a.key,b.key)||a.q-b.q||a.seq-b.seq);
@@ -366,7 +465,7 @@ function finishGroups(map){
 }
 function groupItems(items){
  const map=new Map();
- items.forEach(it=>{if(!map.has(it.key))map.set(it.key,{key:it.key,name:it.gname,mix:it.mix,prods:it.prods,items:[]});map.get(it.key).items.push(it);});
+ items.forEach(it=>{if(!map.has(it.key))map.set(it.key,{key:it.key,ck:it.ck,name:it.gname,mix:it.mix,prods:it.prods,items:[]});map.get(it.key).items.push(it);});
  return finishGroups(map);
 }
 const label=it=>it.gname||it.name||UNREAD;
@@ -459,7 +558,7 @@ function render(){
  if(!has){S.parts=[];S.pos=0;S.agg=[];renderCfg();return;}
  /* produk */
  const map=new Map();
- items.forEach(it=>{if(!map.has(it.key))map.set(it.key,{key:it.key,name:it.gname,mix:it.mix,count:0,qty:0});const g=map.get(it.key);g.count++;g.qty+=it.qty;});
+ items.forEach(it=>{if(!map.has(it.ck))map.set(it.ck,{key:it.ck,name:it.gname,mix:it.mix,count:0,qty:0});const g=map.get(it.ck);g.count++;g.qty+=it.qty;});
  S.agg=[...map.values()];
  $('#pl').innerHTML=S.agg.map((g,i)=>`<div class="prod"><div class="t"><b>${esc(g.name)}</b><span>${g.mix?'<span class="tag" style="background:var(--acc);color:var(--acc-ink)">campuran</span>':''}<span class="tag">${g.count} resi</span>${g.qty} paket</span></div><button class="rm" type="button" data-dk="${i}" title="Hapus produk ini dari cetakan" aria-label="Hapus produk ${esc(g.name)}">${X_SVG}</button></div>`).join('')||'<p class="msg" style="margin:0">Tidak ada resi tersisa. Kembalikan produk yang dihapus.</p>';
  $('#rb').hidden=!S.drop.size;$('#rt').textContent=`${S.drop.size} produk dihapus dari cetakan.`;
@@ -583,23 +682,25 @@ function histHtml(o,i){
  if(h.state==='ok')return`<span class="msg" style="margin:0;flex-basis:100%">Riwayat tersimpan di spreadsheet: ${h.baru} baris baru${h.upd?`, ${h.upd} diperbarui`:''}.${h.noresi?` ${h.noresi} baris tanpa nomor resi terbaca.`:''}</span>`;
  return`<span class="msg w" style="margin:0;flex-basis:100%">Riwayat gagal disimpan: ${esc(h.msg)}</span><button class="x" type="button" data-hr="${i}">Coba simpan lagi</button>`;
 }
-const imgKey=(g,pr)=>g.mix?g.key+'#'+pr.key:pr.key;
+const MIXPP=2;   /* maksimal gambar produk per halaman info resi campuran; kalau lebih, lanjut ke halaman berikutnya */
+const imgKey=(g,pr)=>g.mix?g.ck+'#'+pr.key:pr.key;
 function thumbHtml(i,j,p,pr,key){
  const im=S.imgs[key];
  return`<div class="thumb sm" tabindex="0" role="button" data-ti="${i}" data-tj="${j}" data-tp="${p}" aria-label="Gambar untuk ${esc(pr.name)}">${im?`<img src="${im.url}" alt="">`:'+ Gambar'}</div>`;
 }
 function oneHtml(g,i,j){
  const pr=g.prods[0],k=imgKey(g,pr),im=S.imgs[k];
- return`<div class="cprod">${thumbHtml(i,j,0,pr,k)}<div class="t"><b>${esc(g.name)}</b><span>${g.items.length} resi &middot; ${g.qty} paket${im&&im.auto?' &middot; gambar otomatis dari picking list':''}</span></div>${im?`<button class="x" type="button" data-gd="${i}|${j}|0">Hapus gambar</button>`:''}</div>`;
+ return`<div class="cprod">${thumbHtml(i,j,0,pr,k)}<div class="t"><b>${esc(g.name)}</b><span>${g.items.length} resi &middot; ${g.qty} paket${im&&im.auto?' &middot; gambar otomatis dari '+(im.srcId==='var'?'Gambar Etalase Paket':'picking list'):''}</span></div>${im?`<button class="x" type="button" data-gd="${i}|${j}|0">Hapus gambar</button>`:''}</div>`;
 }
-function mixHtml(g,i,j){
- return`<div class="cprod mix"><div class="t" style="flex-basis:100%"><b>Resi campuran: ${g.prods.length} produk</b><span>${g.items.length} resi &middot; ${g.qty} paket &middot; ditaruh di urutan paling akhir. Gambar tiap produk diisi manual (tidak diambil dari picking list).</span></div>`
+function mixHtml(g,i,j,o){
+ const same=o.gs.filter(x=>x.ck===g.ck),nr=same.reduce((a,x)=>a+x.items.length,0),nq=same.reduce((a,x)=>a+x.qty,0);
+ return`<div class="cprod mix"><div class="t" style="flex-basis:100%"><b>Resi campuran: ${g.prods.length} produk</b><span>${nr} resi &middot; ${nq} paket &middot; ditaruh di urutan paling akhir. Tiap pesanan dicetak dengan halaman gambar sendiri (memuat Order ID), maksimal ${MIXPP} gambar per halaman. Gambar tiap produk terisi otomatis kalau sudah ada (Gambar Etalase Paket atau picking list), dan bisa diganti manual.</span></div>`
   +g.prods.map((pr,p)=>{const k=imgKey(g,pr),im=S.imgs[k];return`<div class="mixp">${thumbHtml(i,j,p,pr,k)}<div class="t"><b style="text-transform:uppercase;font-size:13px;overflow-wrap:anywhere;display:block">${esc(pr.name)}</b>${im?`<button class="x" type="button" data-gd="${i}|${j}|${p}">Hapus gambar</button>`:''}</div></div>`;}).join('')+'</div>';
 }
 function cardHtml(o,i){
  return`<div class="cfgc"><div class="chead"><div class="pn">${i+1}</div><div class="pt"><b>${o.n} resi &middot; ${o.gs.length} kelompok</b><span title="${esc(o.range)}">${esc(o.range)}</span></div></div>
  <label for="pk-${i}">Nama packer</label><input type="text" class="pkx" id="pk-${i}" data-i="${i}" value="${esc(o.cfg.packer)}" placeholder="Contoh: Nita" autocomplete="off">
- <div class="cprods">${o.gs.map((g,j)=>g.mix?mixHtml(g,i,j):oneHtml(g,i,j)).join('')}</div>
+ <div class="cprods">${(()=>{const seen=new Set();return o.gs.map((g,j)=>{if(g.mix){if(seen.has(g.ck))return'';seen.add(g.ck);return mixHtml(g,i,j,o);}return oneHtml(g,i,j);}).join('');})()}</div>
  <div class="pact" id="pa-${i}">${actHtml(o,i)}</div></div>`;
 }
 function renderCfg(){
@@ -681,11 +782,12 @@ function findSpot(sc,w,h,ax,ay){
  }
  return best;
 }
-function qtyMark(pg,font,rgb,sc,it,pw,ph){
+function qtyMark(pg,font,rgb,sc,it,pw,ph,onlyCircle){
  for(const m of (it.mark||[])){
   const cx=((m.vx+m.vw/2)+(m.hx+m.hw/2))/2,cy=(m.vy+m.hy)/2+Math.max(m.vh,6)*.3;
   pg.drawEllipse({x:cx,y:cy,xScale:Math.max(m.vw,m.hw)/2+8,yScale:Math.abs(m.hy-m.vy)/2+9,borderColor:rgb(0,0,0),borderWidth:1.6});
  }
+ if(onlyCircle)return false;
  const txt='Qty : '+it.qty;let sp=null,bw=144,bh=52;const k=pw/595;
  for(const[w0,h0]of[[144,52],[124,45],[104,38],[86,31],[70,25],[56,20],[44,16]]){const w=Math.round(w0*k),h=Math.round(h0*k);sp=findSpot(sc,w,h,pw*.66,240*k);if(sp){bw=w;bh=h;break;}}
  const miss=!sp;if(miss){bw=Math.round(70*k);bh=Math.round(25*k);sp={x:pw*.66,y:240*k};}
@@ -714,31 +816,39 @@ async function buildRapi(ctx,gs,packer,imgs,foot,onProg){
  const embed=async im=>{if(!im)return null;if(!embC.has(im))embC.set(im,im.png?await out.embedPng(im.bytes):await out.embedJpg(im.bytes));return embC.get(im);};
  for(const g of gs){
   const first=(await ctxSrc(ctx,g.items[0].fi)).getPage(g.items[0].pi),{width:W,height:H}=first.getSize();
-  const kp=out.addPage([W,H]),sc0=W/595;
+  const sc0=W/595;
   if(g.mix){
    /* resi campuran: isi halaman disusun MENDATAR lalu diputar 90 derajat searah jarum jam, supaya gambar tiap produk besar.
-      u = arah baca (ke bawah di halaman), v = arah atas huruf (ke kanan di halaman) */
-   const Wl=H,Hl=W,m=Math.max(14,Hl*.03),aw0=Wl-2*m,ts=34*sc0,rot=degrees(-90);
-   const T=(txt,u,v,size,font)=>kp.drawText(txt,{x:v,y:H-u,size,font,rotate:rot});
-   let v=Hl-m-ts*.85;
-   T('RESI CAMPURAN',m,v,ts,bold);
-   const infoTxt=`Packer : ${nm} - Jumlah Resi : ${g.items.length} - Jumlah Paket : ${g.qty}`;
-   let is=16*sc0;while(is>8&&reg.widthOfTextAtSize(infoTxt,is)>aw0)is-=.5;
-   v-=ts*.35+is;T(infoTxt,m,v,is,reg);
-   v-=is*1.35;T('Gambar :',m,v,is,reg);
-   const n=g.prods.length,cols=n<=2?n:2,rowsN=Math.ceil(n/cols),gap=m*.5,top0=v-is*.6;
-   const cw=(aw0-(cols-1)*gap)/cols,ch=(top0-m-(rowsN-1)*gap)/rowsN;
-   for(let p=0;p<n;p++){
-    const pr=g.prods[p],col=p%cols,row=Math.floor(p/cols),cu=m+col*(cw+gap),cTop=top0-row*(ch+gap),cBot=cTop-ch;
-    let fsz=Math.max(8,Math.min(24*sc0,ch*.1)),ln;
-    for(;;){ln=wrap(bold,pr.name.toUpperCase().replace(OK,''),fsz,cw);if(ln.length*fsz*1.15<=ch*.3||fsz<=8)break;fsz-=1;}
-    let base=cTop-fsz;
-    ln.slice(0,4).forEach((l,k)=>{if(k)base-=fsz*1.15;T(l,cu,base,fsz,bold);});
-    const im=imgs[g.key+'#'+pr.key],e=await embed(im),imgTop=base-fsz*.35,ih=imgTop-cBot;
-    if(e&&ih>20){const[w,h]=fit(im.w,im.h,cw,ih);kp.drawImage(e,{x:imgTop-h,y:H-(cu+(cw-w)/2),width:w,height:h,rotate:rot});}
+      u = arah baca (ke bawah di halaman), v = arah atas huruf (ke kanan di halaman).
+      Satu kelompok = satu pesanan. Maksimal MIXPP gambar per halaman; kalau produknya lebih, lanjut ke halaman berikutnya
+      dengan judul yang sama (RESI CAMPURAN - Order ID) supaya jelas halaman-halaman itu milik pesanan yang sama. */
+   const Wl=H,Hl=W,m=Math.max(14,Hl*.03),aw0=Wl-2*m,rot=degrees(-90);
+   const oids=[...new Set(g.items.map(i=>i.oid).filter(Boolean))],title='RESI CAMPURAN'+(oids.length?' - '+oids.join(', '):'');
+   let ts=34*sc0;while(ts>12&&bold.widthOfTextAtSize(title,ts)>aw0)ts-=1;
+   const chunks=[];for(let s=0;s<g.prods.length;s+=MIXPP)chunks.push(g.prods.slice(s,s+MIXPP));
+   for(const[ci,chunk]of chunks.entries()){
+    const kp=out.addPage([W,H]);
+    const T=(txt,u,v,size,font)=>kp.drawText(txt,{x:v,y:H-u,size,font,rotate:rot});
+    let v=Hl-m-ts*.85;
+    T(title,m,v,ts,bold);
+    const infoTxt=`Packer : ${nm} - Jumlah Resi : ${g.items.length} - Jumlah Paket : ${g.qty}`;
+    let is=16*sc0;while(is>8&&reg.widthOfTextAtSize(infoTxt,is)>aw0)is-=.5;
+    v-=ts*.35+is;T(infoTxt,m,v,is,reg);
+    v-=is*1.35;T(chunks.length>1?`Gambar (halaman ${ci+1} dari ${chunks.length}) :`:'Gambar :',m,v,is,reg);
+    const n=chunk.length,cols=n,gap=m*.5,top0=v-is*.6;
+    const cw=(aw0-(cols-1)*gap)/cols,ch=top0-m;
+    for(let p=0;p<n;p++){
+     const pr=chunk[p],cu=m+p*(cw+gap),cTop=top0,cBot=cTop-ch;
+     let fsz=Math.max(8,Math.min(24*sc0,ch*.1)),ln;
+     for(;;){ln=wrap(bold,pr.name.toUpperCase().replace(OK,''),fsz,cw);if(ln.length*fsz*1.15<=ch*.3||fsz<=8)break;fsz-=1;}
+     let base=cTop-fsz;
+     ln.slice(0,4).forEach((l,k)=>{if(k)base-=fsz*1.15;T(l,cu,base,fsz,bold);});
+     const im=imgs[g.ck+'#'+pr.key],e=await embed(im),imgTop=base-fsz*.35,ih=imgTop-cBot;
+     if(e&&ih>20){const[w,h]=fit(im.w,im.h,cw,ih);kp.drawImage(e,{x:imgTop-h,y:H-(cu+(cw-w)/2),width:w,height:h,rotate:rot});}
+    }
    }
   }else{
-   const m=Math.max(14,W*.06),aw0=W-2*m;
+   const kp=out.addPage([W,H]),m=Math.max(14,W*.06),aw0=W-2*m;
    const ts=36*sc0,title=g.name.toUpperCase().replace(OK,'');
    let y=H-m-ts*.85;
    for(const l of wrap(bold,title,ts,aw0)){kp.drawText(l,{x:m,y,size:ts,font:bold});y-=ts*1.2;}
@@ -753,23 +863,30 @@ async function buildRapi(ctx,gs,packer,imgs,foot,onProg){
    }
   }
   for(const it of g.items){
-   const[pg]=await out.copyPages(await ctxSrc(ctx,it.fi),[it.pi]);out.addPage(pg);
-   const{width:pw,height:ph}=pg.getSize(),sc=await scan(await ctxView(ctx,it.fi),it.pi),ink=sc.ink;
-   const pad=6,top=Math.min(ph-pad,ink+pad),bh=Math.max(ph-pad-top,12);
-   if(bh<16)tight++;
-   const by=pad,fs=Math.min(bh*.62,30),fm=14;
-   let size=fs;const maxN=(pw-2*fm)*.4;
-   while(size>6&&bold.widthOfTextAtSize(nm,size)>maxN)size-=.5;
-   const nw=bold.widthOfTextAtSize(nm,size);
-   pg.drawText(nm,{x:fm,y:by+(bh-size*.72)/2,size,font:bold});
-   if(footImg){
-    const bx=fm+nw+12,bw=pw-fm-bx;
-    if(bw>20){
-     const[w,h]=fit(foot.w,foot.h,bw,bh);
-     pg.drawImage(footImg,{x:bx+(bw-w)/2,y:by+(bh-h)/2,width:w,height:h});
+   /* halaman label dulu, lalu halaman lanjutannya (kalau 1 pesanan tumpah ke beberapa halaman PDF) */
+   const pgs=[{pn:it.pi,mark:it.mark,main:true},...(it.extra||[]).map(x=>({pn:x.pn,mark:x.mark,main:false}))];
+   for(const e of pgs){
+    const[pg]=await out.copyPages(await ctxSrc(ctx,it.fi),[e.pn]);out.addPage(pg);
+    const{width:pw,height:ph}=pg.getSize(),sc=await scan(await ctxView(ctx,it.fi),e.pn),ink=sc.ink;
+    const pad=6,top=Math.min(ph-pad,ink+pad),bh=Math.max(Math.min(ph-pad-top,e.main?1e9:48),12);   /* halaman lanjutan pendek: nama packer ditaruh rapat di bawah */
+    if(bh<16)tight++;
+    const by=pad,fs=Math.min(bh*.62,30),fm=14;
+    let size=fs;const maxN=(pw-2*fm)*.4;
+    while(size>6&&bold.widthOfTextAtSize(nm,size)>maxN)size-=.5;
+    const nw=bold.widthOfTextAtSize(nm,size);
+    pg.drawText(nm,{x:fm,y:by+(bh-size*.72)/2,size,font:bold});
+    if(footImg){
+     const bx=fm+nw+12,bw=pw-fm-bx;
+     if(bw>20){
+      const[w,h]=fit(foot.w,foot.h,bw,bh);
+      pg.drawImage(footImg,{x:bx+(bw-w)/2,y:by+(bh-h)/2,width:w,height:h});
+     }
+    }
+    if(it.qty>1){
+     if(e.main){if(qtyMark(pg,bold,rgb,sc,it,pw,ph))nospot++;}
+     else if(e.mark&&e.mark.length)qtyMark(pg,bold,rgb,sc,{mark:e.mark,qty:it.qty},pw,ph,true);
     }
    }
-   if(it.qty>1&&qtyMark(pg,bold,rgb,sc,it,pw,ph))nospot++;
    done++;if(done%5===0||done===total){onProg(done,total);await sleep(0);}
   }
  }
@@ -838,12 +955,81 @@ $('#cda').onclick=()=>saveAll(S.parts.filter(o=>o.cfg.res).map(o=>({url:o.cfg.re
 $('#reset').onclick=()=>{
  if(touched()&&!confirm('Mulai ulang menghapus semua file dan hasil. Pastikan file yang kamu perlukan sudah di-download. Lanjutkan?'))return;
  S.parts.forEach(invalidate);
- Object.values(S.imgs).forEach(im=>URL.revokeObjectURL(im.url));
+ Object.values(S.imgs).forEach(im=>{if(im.srcId!=='var')URL.revokeObjectURL(im.url);});   /* gambar etalase paket tersimpan permanen, jangan dicabut */
  S.files=[];S.drop.clear();S.dedup=false;S.mode='even';S.n=1;S.pos=0;S.parts=[];S.imgs={};S.pickFiles=[];S.pickMap=new Map();S.noAuto=new Set();S.agg=[];S.busy=false;S.cbusy=false;
  $('#tn').value='';$('#cst').hidden=true;$('#cbar').hidden=true;
  render();window.scrollTo({top:0});
 };
 
+
+/* ================= Halaman Gambar Etalase Paket ================= */
+function showView(){
+ const on=location.hash==='#paket';
+ $('#vmain').hidden=on;$('#vview').hidden=!on;
+ $('#vbtn').textContent=on?'← Kembali ke resi':'Gambar Etalase Paket';
+ if(on)renderV();
+ window.scrollTo({top:0});
+}
+$('#vbtn').onclick=()=>{location.hash=location.hash==='#paket'?'':'paket';};
+$('#vback').onclick=()=>{location.hash='';};
+addEventListener('hashchange',showView);
+function renderV(){
+ $('#vn').value=V.cfg.name;
+ let h='';
+ for(let i=1;i<=V.cfg.n;i++){
+  const im=V.imgs[vSlot(i)];
+  h+=`<div class="vcard${im?' ok':''}"><b>Paket ${i}</b><div class="thumb vthumb" tabindex="0" role="button" data-vi="${i}" aria-label="Gambar Paket ${i}">${im?`<img src="${im.url}" alt="Paket ${i}">`:'+ Gambar'}</div><span>${im?'Gambar tersimpan':'Belum ada gambar'}</span>${im?`<button class="x" type="button" data-vd="${i}">Hapus gambar</button>`:''}</div>`;
+ }
+ $('#vg').innerHTML=h;
+ $('#vrm').disabled=V.cfg.n<=1;$('#vadd').disabled=V.cfg.n>=40;
+ if(!V.ok)msg('#vm','Browser ini tidak mengizinkan penyimpanan permanen (mungkin mode private). Gambar hanya bertahan sampai halaman ditutup.',1);
+}
+/* gambar etalase berubah: pasang ulang ke kartu file yang sedang terbuka tanpa menghapus nama packer */
+function vRefresh(){S.noAuto.clear();applyPicks(plan().items);renderCfg();renderV();}
+function vSummary(){
+ let n=0;for(let i=1;i<=V.cfg.n;i++)if(V.imgs[vSlot(i)])n++;
+ return n===V.cfg.n?`Semua ${n} paket sudah ada gambarnya (tersimpan permanen di browser ini).`:`${n} dari ${V.cfg.n} paket sudah ada gambarnya (tersimpan permanen di browser ini).`;
+}
+async function setVImg(i,f){
+ if(!f||!f.type.startsWith('image/'))return;
+ try{
+  const im=await shrink(f,1400,false),k=vSlot(i);
+  const old=vSet(k,im);
+  const saved=V.ok?await VDB.put(k,{bytes:im.bytes,w:im.w,h:im.h}):false;
+  vRefresh();
+  if(old)URL.revokeObjectURL(old.url);
+  URL.revokeObjectURL(im.url);
+  msg('#vm',saved?`Paket ${i} berhasil disimpan. ${vSummary()}`:`Paket ${i} terpasang, tapi gagal disimpan permanen di browser ini.`,!saved);
+ }catch(e){console.error(e);msg('#vm','Gambar gagal dibaca.',1);}
+}
+async function delVImg(i){
+ const k=vSlot(i),old=V.imgs[k];if(!old)return;
+ delete V.imgs[k];if(V.ok)await VDB.del(k);
+ vRefresh();URL.revokeObjectURL(old.url);
+ msg('#vm',`Gambar Paket ${i} dihapus. ${vSummary()}`);
+}
+const vg=$('#vg');
+vg.addEventListener('click',e=>{
+ const d=e.target.closest('[data-vd]');if(d){delVImg(+d.dataset.vd);return;}
+ const t=e.target.closest('[data-vi]');if(t){V.tgt=+t.dataset.vi;$('#vfi').click();}
+});
+vg.addEventListener('keydown',e=>{const t=e.target.closest('[data-vi]');if(t&&(e.key==='Enter'||e.key===' ')){e.preventDefault();V.tgt=+t.dataset.vi;$('#vfi').click();}});
+vg.addEventListener('dragover',e=>{const t=e.target.closest('[data-vi]');if(t){e.preventDefault();t.classList.add('on');}});
+vg.addEventListener('dragleave',e=>{const t=e.target.closest('[data-vi]');if(t)t.classList.remove('on');});
+vg.addEventListener('drop',e=>{const t=e.target.closest('[data-vi]');if(t){e.preventDefault();t.classList.remove('on');setVImg(+t.dataset.vi,e.dataTransfer.files[0]);}});
+$('#vfi').onchange=e=>{const f=e.target.files[0];e.target.value='';if(V.tgt&&f)setVImg(V.tgt,f);};
+$('#vn').onchange=e=>{
+ const v=norm(e.target.value);
+ if(!v||v===V.cfg.name){e.target.value=V.cfg.name;return;}
+ if(change(()=>{V.cfg.name=v;saveVcfg();}))msg('#vm','Nama etalase disimpan.');
+ else{e.target.value=V.cfg.name;msg('#vm','Nama etalase tidak diubah (dibatalkan, atau pembagian di halaman resi sedang berjalan).',1);}
+};
+$('#vadd').onclick=()=>{if(V.cfg.n<40){V.cfg.n++;saveVcfg();renderV();}};
+$('#vrm').onclick=async()=>{
+ const i=V.cfg.n;if(i<=1)return;
+ if(V.imgs[vSlot(i)]){if(!confirm(`Paket ${i} punya gambar tersimpan. Hapus paket ini beserta gambarnya?`))return;await delVImg(i);}
+ V.cfg.n--;saveVcfg();renderV();
+};
 
 /* ================= Spreadsheet riwayat, login, pencarian ================= */
 const SCRIPT_URL='https://script.google.com/macros/s/AKfycbzA6ctfSHbdh9nJJzQr2z5XFlXSeJRgsM2AwI3XiDXbI18rRjzVUKQeuMBWCb7ge4wttA/exec';   /* tempel alamat Web App Apps Script (berakhiran /exec) di antara tanda kutip ini, lalu simpan file */
@@ -915,7 +1101,7 @@ function histRows(o){
  const packer=o.cfg.packer.trim(),rows=[];
  o.items.forEach(it=>{
   const sum=new Map();
-  (it.lines&&it.lines.length?it.lines:[{name:it.name,qty:it.qty}]).forEach(l=>{const n=l.name||it.name||'';sum.set(n,(sum.get(n)||0)+(l.qty||1));});
+  (it.lines&&it.lines.length?it.lines:[{name:it.name,qty:it.qty}]).forEach(l=>{const pr=lineProd(l,it.name),n=pr?pr.name:(l.name||it.name||'');sum.set(n,(sum.get(n)||0)+(l.qty||1));});
   sum.forEach((qty,nama)=>rows.push({order:it.oid||'',resi:it.resi||'',nama,qty,packer}));
  });
  return rows;
@@ -966,6 +1152,8 @@ $('#inst').onclick=async()=>{if(!deferredInstall)return;deferredInstall.prompt()
 
 loadFoot();
 render();
+showView();
+loadV();
 if("serviceWorker" in navigator&&location.protocol!=="file:")addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
 </script>
 </body>
