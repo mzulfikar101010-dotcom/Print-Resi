@@ -116,14 +116,14 @@ table.rt th{color:var(--mute);font-weight:700}
 <main>
 <div class="top">
  <div><h1>Rapikan Resi</h1>
- <p class="sub">Upload PDF resi TikTok, urutkan per produk, bagi jadi beberapa file, beri nama packer dan gambar, lalu convert dan tampilkan. Semua diproses di perangkatmu, tidak ada yang diunggah ke server.</p></div>
+ <p class="sub">Upload PDF resi TikTok atau Shopee, urutkan per produk, bagi jadi beberapa file, beri nama packer dan gambar, lalu convert dan tampilkan. Semua diproses di perangkatmu, tidak ada yang diunggah ke server.</p></div>
  <div class="acts" style="margin:0;flex:none"><button class="x" id="vbtn" type="button">Gambar Etalase Paket</button><button class="x" id="inst" type="button" hidden>Instal di PC</button><button class="x" id="reset" type="button">Mulai ulang</button><button class="x" id="logout" type="button">Keluar</button></div>
 </div>
 
 <div id="vmain">
 <section>
 <h2>1. Upload PDF resi</h2>
-<div class="drop" id="dz" tabindex="0" role="button"><b>Tarik file PDF ke sini</b> atau klik untuk memilih<br><small>Upload file resi dan Picking List dari TikTok sekaligus (atau satu per satu). Gambar produk terisi otomatis dari Picking List.</small></div>
+<div class="drop" id="dz" tabindex="0" role="button"><b>Tarik file PDF ke sini</b> atau klik untuk memilih<br><small>Upload file resi dan Picking List (TikTok: Picking List, Shopee: Daftar Pesanan Per Produk) sekaligus atau satu per satu. TikTok dan Shopee boleh dicampur. Gambar produk terisi otomatis dari Picking List.</small></div>
 <input type="file" id="fi" accept="application/pdf" multiple hidden>
 <ul id="fl"></ul>
 <p class="msg" id="pm" hidden></p>
@@ -249,26 +249,34 @@ function findResi(all){
 function info(items){
  const it=lineItems(items);
  const all=it.map(i=>i.s).join(' ');
- const type=/TT\s*Order\s*ID|Print\s*Time/i.test(all)?'cargo':'express';
+ /* Shopee: tabel produknya berjudul "Nama Produk | SKU | Variasi | Qty"; TikTok: "Product Name | SKU | Seller SKU | Qty" */
+ const vr=it.find(i=>/^Variasi$/i.test(i.s.trim())),shopee=!!vr&&/\bPesan\s*:|No\.?\s*(Pesanan|Reservasi)|SPX[A-Z]{2}\d/i.test(all);
+ const type=shopee?'shopee':(/TT\s*Order\s*ID|Print\s*Time/i.test(all)?'cargo':'express');
  /* halaman lanjutan: daftar produk yang kepanjangan dan tumpah ke halaman PDF berikutnya (tanpa label pengiriman) */
  const cont=!/Pengirim|Penerima/i.test(all);
- const oid=(all.match(/\d{16,}/)||[''])[0],resi=findResi(all);
+ /* Shopee: Order ID dari baris "Pesan: (ID) (resi)" (paling bersih; "No.Pesanan" kadang terpotong atau jadi "No.Reservasi"), resi = SPXID... */
+ const oid=shopee?((all.match(/\bPesan\s*:\s*\(\s*([A-Z0-9]+)\s*\)/i)||all.match(/No\.?\s*Pesanan\s*:\s*([A-Z0-9]+)/i)||[])[1]||''):(all.match(/\d{16,}/)||[''])[0];
+ const resi=shopee?((all.match(/Resi\s*:\s*(SPX[A-Z0-9]+)/i)||all.match(/\b(SPX[A-Z]{2}\d{6,}[A-Z]?)\b/)||[])[1]||''):findResi(all);
  const ssk=it.find(i=>/^Seller\s*SKU$/i.test(i.s.trim()));
- const hd=it.find(i=>/^Product\s*Name$/i.test(i.s.trim())),sku=it.find(i=>/^SKU$/i.test(i.s.trim())),qh=it.find(i=>/^Qty$/i.test(i.s.trim())),qt=it.find(i=>/Qty\s*Total/i.test(i.s));
+ const hd=it.find(i=>/^(Product\s*Name|Nama\s*Produk)$/i.test(i.s.trim())),sku=it.find(i=>/^SKU$/i.test(i.s.trim())),qh=it.find(i=>/^Qty$/i.test(i.s.trim())),
+  qt=it.find(i=>/Qty\s*Total/i.test(i.s)||(shopee&&/^Pesan\s*:/i.test(i.s.trim())));   /* Shopee: baris "Pesan:" menutup tabel, di bawahnya cuma teks resi berulang */
  if(!hd){console.warn('Product Name tidak ketemu. Teks terbaca:',it.map(i=>i.s));return{name:null,qty:1,type,oid,resi,mark:[],lines:[]};}
  const rows=it.filter(i=>i.y<hd.y-2&&(!qt||i.y>qt.y+2));
- const nm=rows.filter(i=>!sku||i.x<sku.x-3).sort((a,b)=>b.y-a.y||a.x-b.x).map(i=>i.s).join(' ');
+ const lim=shopee?(sku?sku.x-3:(vr?vr.x-3:1e9)):(sku?sku.x-3:1e9),groups=[],inName=i=>i.x<lim&&i.x>=hd.x-3;   /* kolom "#" (nomor urut) tidak ikut nama */
+ const nm=rows.filter(inName).sort((a,b)=>b.y-a.y||a.x-b.x).map(i=>i.s).join(' ');
  const qi=rows.filter(i=>qh&&i.x>qh.x-25&&/^\d+$/.test(i.s.trim())),qs=qi.map(i=>+i.s);
  const mark=qi.filter(i=>+i.s>1).map(i=>({vx:i.x,vy:i.y,vw:i.w,vh:i.h,hx:qh.x,hy:qh.y,hw:qh.w}));
  /* satu baris produk per SKU (kalau 1 resi berisi lebih dari 1 barang) */
- const lim=sku?sku.x-3:1e9,groups=[];
- /* kolom SKU = dari header "SKU" sampai sebelum "Seller SKU" (atau Qty) */
- const skEnd=ssk?ssk.x-3:(qh?qh.x-25:1e9),inSku=i=>!!sku&&i.x>=lim&&i.x<skEnd;
+ /* kolom SKU TikTok = dari header "SKU" sampai sebelum "Seller SKU" (atau Qty).
+    Shopee: kolom "Variasi" (pengganti SKU TikTok); kalau Variasi kosong dan kolom "SKU" terisi, pakai itu */
+ const skEnd=ssk?ssk.x-3:(qh?qh.x-25:1e9),vcol=shopee?vr:sku,inSku=i=>!!vcol&&i.x>=vcol.x-3&&i.x<skEnd,
+  inSku2=i=>shopee&&!!sku&&i.x>=sku.x-3&&i.x<vr.x-3;
  rows.slice().sort((a,b)=>b.y-a.y||a.x-b.x).forEach(r=>{const g=groups[groups.length-1];if(g&&Math.abs(g.y-r.y)<2.5)g.t.push(r);else groups.push({y:r.y,t:[r]});});
  const lines=[];let cur=null;
  for(const g of groups){
-  const name=norm(g.t.filter(i=>i.x<lim).sort((a,b)=>a.x-b.x).map(i=>i.s).join(' '));
-  const sk=norm(g.t.filter(inSku).sort((a,b)=>a.x-b.x).map(i=>i.s).join(' '));
+  const name=norm(g.t.filter(inName).sort((a,b)=>a.x-b.x).map(i=>i.s).join(' '));
+  let sk=norm(g.t.filter(inSku).sort((a,b)=>a.x-b.x).map(i=>i.s).join(' '));
+  if(!sk)sk=norm(g.t.filter(inSku2).sort((a,b)=>a.x-b.x).map(i=>i.s).join(' '));
   const put=c=>{if(sk)c.sku=norm((c.sku||'')+' '+sk);};
   const q=g.t.find(i=>qh&&i.x>qh.x-25&&/^\d+$/.test(i.s.trim()));
   if(q){const n=+q.s;if(cur&&cur.qty==null){cur.name=norm(cur.name+' '+name);cur.qty=n;put(cur);}else{cur={name,qty:n};put(cur);lines.push(cur);}}
@@ -317,9 +325,11 @@ async function extractPicking(doc,srcId){
  for(let n=1;n<=doc.numPages;n++){
   const page=await doc.getPage(n);
   const its=lineItems((await page.getTextContent()).items);
-  const hd=its.find(i=>/^Product\s*name$/i.test(i.s.trim())),sk=its.find(i=>/^SKU$/i.test(i.s.trim()));
+  /* TikTok: "Product name"; Shopee: "Nama Produk". Kolom nama berakhir di header berikutnya pada baris yang sama (TikTok: SKU, Shopee: Kode Variasi) */
+  const hd=its.find(i=>/^(Product\s*name|Nama\s*Produk)$/i.test(i.s.trim()));
   if(!hd)continue;
-  const x0=hd.x-4,x1=sk?sk.x-4:hd.x+220;
+  const nx=its.filter(i=>Math.abs(i.y-hd.y)<3&&i.x>hd.x+10).sort((a,b)=>a.x-b.x)[0];
+  const x0=hd.x-4,x1=nx?nx.x-4:hd.x+220;
   for(const bb of await pageImages(page)){
    const top=bb.y+bb.h;
    if(bb.w<25||bb.h<25||top>hd.y+2||bb.x+bb.w>x0+4)continue;
@@ -336,7 +346,7 @@ async function parseFile(f){
  const doc=await pdfjsLib.getDocument({data:bytes.slice()}).promise;
  try{
   const t1=lineItems((await (await doc.getPage(1)).getTextContent()).items).map(i=>i.s).join(' ');
-  if(/Picking\s*List/i.test(t1)&&/Order\s*ID/i.test(t1)){
+  if((/Picking\s*List/i.test(t1)&&/Order\s*ID/i.test(t1))||/Daftar\s*Pesanan\s*Per\s*Produk/i.test(t1)){
    const id=++S.uid;
    return{kind:'pick',id,name:f.name,items:await extractPicking(doc,id)};
   }
@@ -459,7 +469,7 @@ function plan(){
 function finishGroups(map){
  const gs=[...map.values()].sort((a,b)=>(a.mix?1:0)-(b.mix?1:0)||coll.compare(a.key,b.key));
  gs.forEach(g=>{const r=(t,m)=>g.items.filter(i=>i.type===t&&(i.qty>1)===m);
-  g.items=[...r('express',false),...r('express',true),...r('cargo',false),...r('cargo',true)];
+  g.items=[...r('express',false),...r('express',true),...r('cargo',false),...r('cargo',true),...r('shopee',false),...r('shopee',true)];
   g.ex=g.items.filter(i=>i.type==='express').length;g.cg=g.items.length-g.ex;g.mq=g.items.filter(i=>i.qty>1).length;g.qty=g.items.reduce((a,i)=>a+i.qty,0);});
  return gs;
 }
