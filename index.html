@@ -166,7 +166,7 @@ table.rt th{color:var(--mute);font-weight:700}
 <p class="msg" id="cs"></p>
 <div id="cfg"></div>
 <input type="file" id="cfi" accept="image/*" hidden>
-<div class="acts" style="margin-top:16px"><button class="p" id="cgo" type="button">Convert semua</button><button class="p" id="ctk" type="button" hidden>Tampilkan</button><button id="cda" type="button" hidden>Download semua</button></div>
+<div class="acts" style="margin-top:16px"><button class="p" id="cgo" type="button">Convert semua</button><button class="p" id="ctk" type="button" hidden>Tampilkan</button><button id="cda" type="button" hidden>Download semua (zip)</button></div>
 <div class="bar" id="cbar" hidden><i></i></div>
 <p class="msg" id="cst" aria-live="polite"></p>
 </section>
@@ -692,6 +692,9 @@ function histHtml(o,i){
  if(h.state==='ok')return`<span class="msg" style="margin:0;flex-basis:100%">Riwayat tersimpan di spreadsheet: ${h.baru} baris baru${h.upd?`, ${h.upd} diperbarui`:''}.${h.noresi?` ${h.noresi} baris tanpa nomor resi terbaca.`:''}</span>`;
  return`<span class="msg w" style="margin:0;flex-basis:100%">Riwayat gagal disimpan: ${esc(h.msg)}</span><button class="x" type="button" data-hr="${i}">Coba simpan lagi</button>`;
 }
+/* Catatan yang dicetak di halaman info kalau nama produk cocok. Tambah baris baru di sini untuk produk lain. */
+const NOTES=[{re:/khong\s*guan/i,lines:['KHONG GUAN','JANGAN LUPA','DI BUBBLE']}];
+const noteFor=names=>NOTES.find(n=>names.some(x=>n.re.test(x)))||null;
 const MIXPP=2;   /* maksimal gambar produk per halaman info resi campuran; kalau lebih, lanjut ke halaman berikutnya */
 const imgKey=(g,pr)=>g.mix?g.ck+'#'+pr.key:pr.key;
 function thumbHtml(i,j,p,pr,key){
@@ -709,7 +712,7 @@ function mixHtml(g,i,j,o){
 }
 function cardHtml(o,i){
  return`<div class="cfgc"><div class="chead"><div class="pn">${i+1}</div><div class="pt"><b>${o.n} resi &middot; ${o.gs.length} kelompok</b><span title="${esc(o.range)}">${esc(o.range)}</span></div></div>
- <label for="pk-${i}">Nama packer</label><input type="text" class="pkx" id="pk-${i}" data-i="${i}" value="${esc(o.cfg.packer)}" placeholder="Contoh: Nita" autocomplete="off">
+ <label for="pk-${i}">Nama packer</label><input type="text" class="pkx" id="pk-${i}" data-i="${i}" value="${esc(o.cfg.packer)}" placeholder="Contoh: NITA" style="text-transform:uppercase" autocomplete="off">
  <div class="cprods">${(()=>{const seen=new Set();return o.gs.map((g,j)=>{if(g.mix){if(seen.has(g.ck))return'';seen.add(g.ck);return mixHtml(g,i,j,o);}return oneHtml(g,i,j);}).join('');})()}</div>
  <div class="pact" id="pa-${i}">${actHtml(o,i)}</div></div>`;
 }
@@ -734,6 +737,9 @@ const cfgEl=$('#cfg');
 cfgEl.addEventListener('input',e=>{
  const t=e.target.closest('.pkx');if(!t)return;
  const o=S.parts[+t.dataset.i];if(!o)return;
+ /* nama packer otomatis huruf kapital (posisi kursor dijaga supaya mengetik di tengah tidak loncat) */
+ const s0=t.selectionStart,s1=t.selectionEnd,up=t.value.toUpperCase();
+ if(up!==t.value){t.value=up;try{t.setSelectionRange(s0,s1);}catch(err){}}
  o.cfg.packer=t.value;invalidate(o);$('#pa-'+t.dataset.i).innerHTML=actHtml(o,+t.dataset.i);updSummary();
 });
 cfgEl.addEventListener('click',e=>{
@@ -842,10 +848,22 @@ async function buildRapi(ctx,gs,packer,imgs,foot,onProg){
     let v=Hl-m-ts*.85;
     T(title,m,v,ts,bold);
     const infoTxt=`Packer : ${nm} - Jumlah Resi : ${g.items.length} - Jumlah Paket : ${g.qty}`;
-    let is=16*sc0;while(is>8&&reg.widthOfTextAtSize(infoTxt,is)>aw0)is-=.5;
+    /* catatan khusus (mis. KHONG GUAN) kalau salah satu produk di pesanan ini cocok: kotak di kanan baris info */
+    const note=noteFor(g.prods.map(p=>p.name)),nf=Math.max(9,16*sc0),noteW=note?Math.min(aw0*.4,nf*14):0,infoMax=note?aw0-noteW-m*.6:aw0;
+    let is=16*sc0;while(is>8&&reg.widthOfTextAtSize(infoTxt,is)>infoMax)is-=.5;
+    const hdrTop=v-ts*.35;
     v-=ts*.35+is;T(infoTxt,m,v,is,reg);
     v-=is*1.35;T(chunks.length>1?`Gambar (halaman ${ci+1} dari ${chunks.length}) :`:'Gambar :',m,v,is,reg);
-    const n=chunk.length,cols=n,gap=m*.5,top0=v-is*.6;
+    let top0=v-is*.6;
+    if(note){
+     const P=(u,vv)=>({x:vv,y:H-u}),u1=Wl-m,u0=u1-noteW,pad=3,boxH=note.lines.length*nf*1.25+2*pad,vT=hdrTop,vB=hdrTop-boxH;
+     [[u0,vT,u1,vT],[u1,vT,u1,vB],[u1,vB,u0,vB],[u0,vB,u0,vT]].forEach(([a,b,c,d])=>kp.drawLine({start:P(a,b),end:P(c,d),thickness:Math.max(1.5,2*sc0),color:rgb(0,0,0)}));
+     let fs=nf;while(fs>5&&note.lines.some(l=>bold.widthOfTextAtSize(l,fs)>noteW-2*pad-2))fs-=.5;
+     let tv=vT-pad-fs;
+     for(const l of note.lines){T(l,u0+(noteW-bold.widthOfTextAtSize(l,fs))/2,tv,fs,bold);tv-=fs*1.25;}
+     top0=Math.min(top0,vB-m*.4);
+    }
+    const n=chunk.length,cols=n,gap=m*.5;
     const cw=(aw0-(cols-1)*gap)/cols,ch=top0-m;
     for(let p=0;p<n;p++){
      const pr=chunk[p],cu=m+p*(cw+gap),cTop=top0,cBot=cTop-ch;
@@ -865,7 +883,19 @@ async function buildRapi(ctx,gs,packer,imgs,foot,onProg){
    y+=ts*.2;
    const dl=[`Packer : ${nm}`,`Jumlah Resi : ${g.items.length}`,`Jumlah Paket : ${g.qty}`,'Gambar :'];
    let ds=34*sc0;while(ds>10&&dl.some(l=>reg.widthOfTextAtSize(l,ds)>aw0))ds-=1;
+   const y0=y;
    for(const l of dl){y-=ds*1.25;kp.drawText(l,{x:m,y,size:ds,font:reg});}
+   /* catatan khusus (mis. KHONG GUAN): kotak di kanan info packer, sejajar baris Packer sampai Jumlah Paket */
+   const note=noteFor([g.name]);
+   if(note){
+    const widest=Math.max(...dl.map(l=>reg.widthOfTextAtSize(l,ds))),bw=Math.max(W-m-(m+widest+m*.7),60*sc0),bx=W-m-bw;
+    const top=y0-ds*1.25+ds*.85,bot=y0-ds*1.25*3-ds*.25,bh=top-bot;
+    kp.drawRectangle({x:bx,y:bot,width:bw,height:bh,borderColor:rgb(0,0,0),borderWidth:Math.max(1.5,2*sc0)});
+    const pad=Math.max(4,bw*.05);let fs=Math.min(ds*.85,bh/(note.lines.length*1.25));
+    while(fs>5&&note.lines.some(l=>bold.widthOfTextAtSize(l,fs)>bw-2*pad))fs-=.5;
+    const th=note.lines.length*fs*1.25;let ty=bot+(bh+th)/2-fs*1.0;
+    for(const l of note.lines){kp.drawText(l,{x:bx+(bw-bold.widthOfTextAtSize(l,fs))/2,y:ty,size:fs,font:bold});ty-=fs*1.25;}
+   }
    const im=imgs[g.key],e=await embed(im);
    if(e){
     const bw=W-2*m,bh=y-m-6;
@@ -932,32 +962,45 @@ $('#ctk').onclick=()=>{
  rs.forEach(o=>{if(window.open(o.cfg.res.url,'_blank'))n++;});
  msg('#cst',n===rs.length?`${n} file dibuka di tab baru.`:`Hanya ${n} dari ${rs.length} tab yang terbuka karena pop-up diblokir. Klik ikon pop-up diblokir di address bar, pilih Izinkan, lalu tekan Tampilkan lagi. Atau pakai tombol Buka di tiap file.`,n<rs.length);
 };
-async function dlAll(list){for(const o of list){const a=document.createElement('a');a.href=o.url;a.download=o.name;document.body.appendChild(a);a.click();a.remove();await sleep(500);}}
-/* Download semua: tanya dulu mau disimpan di folder mana */
+/* Download semua: semua file hasil dibungkus jadi 1 zip bernama tanggal dan jam (DD-MM-YYYY_HH-MM.zip).
+   Zip dibuat sendiri tanpa kompresi (PDF sudah terkompres), jadi tidak butuh library tambahan dan jalan offline. */
+const CRC_T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0;}return t;})();
+function crc32(b){let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=CRC_T[(c^b[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0;}
+function makeZip(files,d){
+ const enc=new TextEncoder(),parts=[],cd=[];let off=0;
+ const dosT=(d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1),dosD=((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate();
+ for(const f of files){
+  const nb=enc.encode(f.name),crc=crc32(f.bytes),sz=f.bytes.length;
+  const lh=new DataView(new ArrayBuffer(30));
+  lh.setUint32(0,0x04034b50,true);lh.setUint16(4,20,true);lh.setUint16(6,0x0800,true);lh.setUint16(8,0,true);lh.setUint16(10,dosT,true);lh.setUint16(12,dosD,true);
+  lh.setUint32(14,crc,true);lh.setUint32(18,sz,true);lh.setUint32(22,sz,true);lh.setUint16(26,nb.length,true);lh.setUint16(28,0,true);
+  parts.push(new Uint8Array(lh.buffer),nb,f.bytes);
+  const ch=new DataView(new ArrayBuffer(46));
+  ch.setUint32(0,0x02014b50,true);ch.setUint16(4,20,true);ch.setUint16(6,20,true);ch.setUint16(8,0x0800,true);ch.setUint16(10,0,true);ch.setUint16(12,dosT,true);ch.setUint16(14,dosD,true);
+  ch.setUint32(16,crc,true);ch.setUint32(20,sz,true);ch.setUint32(24,sz,true);ch.setUint16(28,nb.length,true);ch.setUint32(42,off,true);
+  cd.push(new Uint8Array(ch.buffer),nb);
+  off+=30+nb.length+sz;
+ }
+ const cdSize=cd.reduce((a,b)=>a+b.length,0),end=new DataView(new ArrayBuffer(22));
+ end.setUint32(0,0x06054b50,true);end.setUint16(8,files.length,true);end.setUint16(10,files.length,true);end.setUint32(12,cdSize,true);end.setUint32(16,off,true);
+ return new Blob([...parts,...cd,new Uint8Array(end.buffer)],{type:'application/zip'});
+}
 async function saveAll(list){
  if(!list.length)return;
- if(typeof window.showDirectoryPicker!=='function'){
-  await dlAll(list);
-  msg('#cst','Browser ini belum mendukung pilih folder, jadi file didownload ke folder Download bawaan. Pakai Chrome atau Edge untuk memilih folder.',1);
-  return;
- }
- let dir;
  try{
-  dir=await window.showDirectoryPicker({id:'rapikan-resi',mode:'readwrite',startIn:'downloads'});
- }catch(e){
-  if(e&&e.name==='AbortError'){msg('#cst','Dibatalkan, belum ada file yang disimpan.');return;}
-  msg('#cst',e&&e.name==='SecurityError'?'Chrome tidak mengizinkan folder itu. Pilih atau buat subfolder baru (misalnya "Resi"), lalu tekan Download semua lagi.':'Gagal membuka pilihan folder: '+((e&&e.message)||e),1);
-  return;
- }
- try{
+  msg('#cst','Membuat file zip...');
+  const files=[];
   for(const[i,o]of list.entries()){
-   msg('#cst',`Menyimpan file ${i+1} dari ${list.length}...`);
-   const blob=await(await fetch(o.url)).blob();
-   const fh=await dir.getFileHandle(o.name,{create:true}),w=await fh.createWritable();
-   await w.write(blob);await w.close();
+   msg('#cst',`Menyiapkan file ${i+1} dari ${list.length}...`);
+   files.push({name:o.name,bytes:new Uint8Array(await(await fetch(o.url)).arrayBuffer())});
+   await sleep(0);
   }
-  msg('#cst',`${list.length} file disimpan di folder "${dir.name}".`);
- }catch(e){console.error(e);msg('#cst','Gagal menyimpan file: '+((e&&e.message)||e),1);}
+  const d=new Date(),z=n=>String(n).padStart(2,'0'),zn=`${z(d.getDate())}-${z(d.getMonth()+1)}-${d.getFullYear()}_${z(d.getHours())}-${z(d.getMinutes())}.zip`;
+  const url=URL.createObjectURL(makeZip(files,d)),a=document.createElement('a');
+  a.href=url;a.download=zn;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),120000);
+  msg('#cst',`${list.length} file dimasukkan ke ${zn}.`);
+ }catch(e){console.error(e);msg('#cst','Gagal membuat zip: '+((e&&e.message)||e),1);}
 }
 $('#cda').onclick=()=>saveAll(S.parts.filter(o=>o.cfg.res).map(o=>({url:o.cfg.res.url,name:o.cfg.res.name})));
 
