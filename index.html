@@ -490,7 +490,7 @@ function splitEven(items,n){
  return items.length?out:[];
 }
 const mkPart=items=>({items,gs:groupItems(items),n:items.length,range:range(items),cfg:{packer:'',res:null}});
-function invalidate(o){o.cfg.hist=null;if(o.cfg.res){URL.revokeObjectURL(o.cfg.res.url);o.cfg.res=null;}}
+function invalidate(o){if(o.cfg.res){URL.revokeObjectURL(o.cfg.res.url);o.cfg.res=null;}}
 const touched=()=>S.parts.some(o=>o.cfg.packer.trim()||o.cfg.res);
 const locked=()=>S.mode==='manual'&&S.parts.length>0;
 
@@ -684,13 +684,7 @@ function actHtml(o,i){
  const r=o.cfg.res;
  if(!r)return'<span class="msg" style="margin:0">Belum di-convert</span>';
  return`<span class="ok">Siap: ${esc(r.name)}</span><a class="dlb" href="${r.url}" download="${esc(r.name)}">Download</a><a class="dlb" href="${r.url}" target="_blank" rel="noopener">Buka</a>`
-  +(r.tight||r.nospot?`<span class="msg w" style="margin:0">${r.tight?r.tight+' resi ruang bawahnya sempit. ':''}${r.nospot?r.nospot+' resi tanpa ruang kotak Qty.':''}</span>`:'')+histHtml(o,i);
-}
-function histHtml(o,i){
- const h=o.cfg.hist;if(!h)return'';
- if(h.state==='saving')return'<span class="msg" style="margin:0;flex-basis:100%">Menyimpan riwayat ke spreadsheet...</span>';
- if(h.state==='ok')return`<span class="msg" style="margin:0;flex-basis:100%">Riwayat tersimpan di spreadsheet: ${h.baru} baris baru${h.upd?`, ${h.upd} diperbarui`:''}.${h.noresi?` ${h.noresi} baris tanpa nomor resi terbaca.`:''}</span>`;
- return`<span class="msg w" style="margin:0;flex-basis:100%">Riwayat gagal disimpan: ${esc(h.msg)}</span><button class="x" type="button" data-hr="${i}">Coba simpan lagi</button>`;
+  +(r.tight||r.nospot?`<span class="msg w" style="margin:0">${r.tight?r.tight+' resi ruang bawahnya sempit. ':''}${r.nospot?r.nospot+' resi tanpa ruang kotak Qty.':''}</span>`:'');
 }
 /* Catatan yang dicetak di halaman info kalau nama produk cocok. Tambah baris baru di sini untuk produk lain. */
 const NOTES=[{re:/khong\s*guan/i,lines:['KHONG GUAN','JANGAN LUPA','DI BUBBLE']}];
@@ -743,8 +737,6 @@ cfgEl.addEventListener('input',e=>{
  o.cfg.packer=t.value;invalidate(o);$('#pa-'+t.dataset.i).innerHTML=actHtml(o,+t.dataset.i);updSummary();
 });
 cfgEl.addEventListener('click',e=>{
- const hr=e.target.closest('[data-hr]');
- if(hr){const i=+hr.dataset.hr,o=S.parts[i];if(o&&o.cfg.res)saveHistory(o,i);return;}
  const d=e.target.closest('[data-gd]');
  if(d){const[i,j,pp]=d.dataset.gd.split('|').map(Number),g=S.parts[i].gs[j],key=imgKey(g,g.prods[pp]);delImg(key);return;}
  const t=e.target.closest('[data-ti]');if(t){S.tgt={i:+t.dataset.ti,j:+t.dataset.tj,p:+t.dataset.tp};$('#cfi').click();}
@@ -949,7 +941,6 @@ async function convertAll(){
    const name=used.has(r.fname)?r.fname.replace(/\.pdf$/i,`_${i+1}.pdf`):r.fname;
    o.cfg.res={url:URL.createObjectURL(new Blob([r.bytes],{type:'application/pdf'})),name,total:r.total,tight:r.tight,nospot:r.nospot};
    refreshAct(o,i);
-   await saveHistory(o,i);
    await sleep(0);
   }
   msg('#cst',`Selesai: ${pend.length} file dirapikan. Tekan Tampilkan untuk membuka semuanya di tab baru, atau Download di tiap file.`);
@@ -1149,26 +1140,7 @@ $('#lgb').onclick=doLogin;
 $('#lgp').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();doLogin();}});
 $('#logout').onclick=()=>{if(confirm('Keluar dari perangkat ini? Nanti perlu kata sandi lagi untuk masuk.'))doLogout('');};
 
-/* ---- simpan riwayat ---- */
-function histRows(o){
- const packer=o.cfg.packer.trim(),rows=[];
- o.items.forEach(it=>{
-  const sum=new Map();
-  (it.lines&&it.lines.length?it.lines:[{name:it.name,qty:it.qty}]).forEach(l=>{const pr=lineProd(l,it.name),n=pr?pr.name:(l.name||it.name||'');sum.set(n,(sum.get(n)||0)+(l.qty||1));});
-  sum.forEach((qty,nama)=>rows.push({order:it.oid||'',resi:it.resi||'',nama,qty,packer}));
- });
- return rows;
-}
 function refreshAct(o,i){if(S.parts[i]!==o)return;const pa=$('#pa-'+i);if(pa)pa.innerHTML=actHtml(o,i);}
-async function saveHistory(o,i){
- const rows=histRows(o);
- o.cfg.hist={state:'saving'};refreshAct(o,i);
- const r=await API.call('save',{rows});
- if(r.ok)o.cfg.hist={state:'ok',baru:r.baru,upd:r.diperbarui,noresi:rows.filter(x=>!x.resi).length};
- else if(r.error==='token'){o.cfg.hist={state:'err',msg:'sesi login berakhir'};doLogout('Sesi berakhir. Masuk lagi, lalu tekan "Coba simpan lagi".');}
- else o.cfg.hist={state:'err',msg:errText(r)};
- refreshAct(o,i);
-}
 
 /* ---- cari riwayat ---- */
 async function cari(){
