@@ -387,7 +387,8 @@ function vSet(k,v){
 }
 function vMatch(name){
  const a=simp(name),b=simp(V.cfg.name);
- return!!a&&!!b&&(a===b||(Math.min(a.length,b.length)>=20&&(a.startsWith(b)||b.startsWith(a))));
+ /* cocok kalau sama, atau salah satunya memuat yang lain (toleran awalan seperti "AF_" di depan nama etalase) */
+ return!!a&&!!b&&(a===b||(Math.min(a.length,b.length)>=20&&(a.includes(b)||b.includes(a))));
 }
 /* Satu baris produk di resi -> {key,name,vsku?}. Hanya etalase varian yang SKU-nya ikut menentukan kelompok. */
 function lineProd(l,fallback){
@@ -396,7 +397,8 @@ function lineProd(l,fallback){
  const sk=norm((l&&l.sku)||''),sks=simp(sk);
  if(sk&&sks!=='default'&&vMatch(n)){
   const m=/^paket0*(\d+)$/.exec(sks),vs=m?vSlot(+m[1]):sks;
-  return{key:n.toLowerCase()+'|'+vs,name:(m?'Paket '+(+m[1]):sk)+' - '+n,vsku:vs};
+  /* nama tampil: "<nama etalase> - Paket N" (nomor paket di belakang) */
+  return{key:n.toLowerCase()+'|'+vs,name:n+' - '+(m?'Paket '+(+m[1]):sk),vsku:vs};
  }
  return{key:n.toLowerCase(),name:n};
 }
@@ -878,7 +880,7 @@ async function buildRapi(ctx,gs,packer,imgs,foot,onProg,opts){
      let fsz=Math.max(8,Math.min(24*sc0,ch*.1)),ln;
      for(;;){ln=wrap(bold,pr.name.toUpperCase().replace(OK,''),fsz,cw);if(ln.length*fsz*1.15<=ch*.3||fsz<=8)break;fsz-=1;}
      let base=cTop-fsz;
-     ln.slice(0,4).forEach((l,k)=>{if(k)base-=fsz*1.15;T(l,cu,base,fsz,bold);});
+     ln.forEach((l,k)=>{if(k)base-=fsz*1.15;T(l,cu,base,fsz,bold);});
      const im=imgs[g.ck+'#'+pr.key],e=await embed(im),imgTop=base-fsz*.35,ih=imgTop-cBot;
      if(e&&ih>20){const[w,h]=fit(im.w,im.h,cw,ih);kp.drawImage(e,{x:imgTop-h,y:H-(cu+(cw-w)/2),width:w,height:h,rotate:rot});}
     }
